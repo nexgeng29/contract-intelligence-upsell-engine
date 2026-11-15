@@ -157,9 +157,49 @@ the equivalent written date is found on the cited page in the document language.
 Scanned PDFs require OCR, which is not currently supported. The schema script
 creates missing tables; it does not recreate or migrate existing tables.
 
-Customer-scoped searches derive the customer ID from S3 keys in the form
-`CUST_ID/filename` or `customers/CUST_ID/filename`. Contract searches use the
-extracted `document_details.contract_id`, which can be null when not found.
+Contract identifiers come from the extracted `document_details.contract_id`,
+which can be null when not found.
+
+### Structured Contract Queries
+
+The AI Lambda initially queries structured data only. It accepts
+`{"question":"Which contracts expire in the next 10 days?"}` with no separate
+customer or contract ID parameters. Questions requiring clause text or vector
+search return an explicit unsupported-query error.
+
+The implementation under `backend/src/ai-engine-lambda/` is organized as:
+
+```text
+index.mjs
+QueryOrchestrator.mjs
+services/
+  QueryUnderstandingService.mjs
+  SchemaService.mjs
+  SqlGenerationService.mjs
+  SqlValidationService.mjs
+  AnswerGenerationService.mjs
+  OllamaService.mjs
+repositories/
+  StructuredDataRepository.mjs
+database/postgres.mjs
+```
+
+The Lambda entry point handles the question-only event and response formatting.
+The orchestrator obtains a
+schema-informed query plan, generates validated parameterized SELECT SQL,
+executes it through the repository, and generates an evidence-grounded answer.
+The model does not generate executable SQL. Field/operator/type validation
+happens before SQL generation; filters, sorting, null checks, relative UTC date
+ranges, and count/sum/avg/min/max aggregates are generic, not per-question
+handlers. Only indexed documents are queried. Grouped aggregates and nested
+filter groups are not supported.
+
+List results are capped by `QUERY_TOP_K` (default 10); excess matches set
+`retrieval.structuredTruncated`. Aggregates cover all matching documents,
+independent of that limit, and expose matched-document and known-value counts.
+Responses include `answer`, the database `data`, and structured `evidence` with
+no invented page numbers. Null values remain unknown, not false or zero.
+The schema allowlist in `SchemaService` must be updated when stored fields change.
 
 ## ☁️ AWS Services (LocalStack)
 
