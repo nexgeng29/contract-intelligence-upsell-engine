@@ -62,6 +62,7 @@ chmod +x setup.sh
 ```
 
 **What it does:**
+
 - ✅ Installs Terraform if needed
 - ✅ Starts Docker containers (PostgreSQL, LocalStack)
 - ✅ Runs database migrations
@@ -126,13 +127,39 @@ terraform apply
 
 Database schema is managed with SQL migration files in `backend/database/migrations/`:
 
-- `001-init.sql` - Tables: documents, document_chunks, recommendations, recommendation_evidence
+- `001-init.sql` - Tables: documents, document_details, document_chunks
 
 Migrations run automatically during setup. To run manually:
 
 ```bash
 bash backend/database/scripts/migrate.sh
 ```
+
+The processor Lambda entry point handles events and response formatting.
+`ContractProcessingService` orchestrates S3 downloads, extraction, chunking,
+embeddings, and database persistence through `DatabaseRepository`.
+
+The processor sends all text-bearing PDF pages in one request to the configured
+Ollama language model to extract contract fields. The document must fit within
+the model's configured context window. Extraction uses temperature zero and a
+fixed seed to reduce variation; model outputs are not guaranteed deterministic.
+`autoRenewal` is independent of `renewalDate`: an automatic-renewal clause can
+set the former to true while the latter remains null unless a renewal date is
+explicitly stated. Renewal dates are not calculated from expiry dates.
+`document_details` stores the extracted
+contract fields and one ISO language code, linked to the document by
+`document_id`. The model is instructed to leave conflicting or unsupported
+values null. Extraction is model-generated and should be checked against the
+source. Structured output requires original-text evidence and a page number for
+each non-null field, including normalized dates, booleans, and numeric values.
+If the model quotes a normalized ISO date, the extractor accepts it only when
+the equivalent written date is found on the cited page in the document language.
+Scanned PDFs require OCR, which is not currently supported. The schema script
+creates missing tables; it does not recreate or migrate existing tables.
+
+Customer-scoped searches derive the customer ID from S3 keys in the form
+`CUST_ID/filename` or `customers/CUST_ID/filename`. Contract searches use the
+extracted `document_details.contract_id`, which can be null when not found.
 
 ## ☁️ AWS Services (LocalStack)
 
@@ -173,16 +200,16 @@ Files will be organized as: `s3://contract-documents/CUST001/filename.pdf`
 
 ### Environment Variables
 
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `POSTGRES_USER` | Database username | `postgres` |
-| `POSTGRES_PASSWORD` | Database password | *(required)* |
-| `POSTGRES_DB` | Database name | `contract_db` |
-| `AWS_ACCESS_KEY_ID` | AWS access key | `test` |
-| `AWS_SECRET_ACCESS_KEY` | AWS secret key | `test` |
-| `AWS_DEFAULT_REGION` | AWS region | `us-east-1` |
-| `ENDPOINT` | LocalStack endpoint | `http://localhost:4566` |
-| `LOCALSTACK_AUTH_TOKEN` | LocalStack auth token | *(optional)* |
+| Variable                | Description           | Default                 |
+| ----------------------- | --------------------- | ----------------------- |
+| `POSTGRES_USER`         | Database username     | `postgres`              |
+| `POSTGRES_PASSWORD`     | Database password     | _(required)_            |
+| `POSTGRES_DB`           | Database name         | `contract_db`           |
+| `AWS_ACCESS_KEY_ID`     | AWS access key        | `test`                  |
+| `AWS_SECRET_ACCESS_KEY` | AWS secret key        | `test`                  |
+| `AWS_DEFAULT_REGION`    | AWS region            | `us-east-1`             |
+| `ENDPOINT`              | LocalStack endpoint   | `http://localhost:4566` |
+| `LOCALSTACK_AUTH_TOKEN` | LocalStack auth token | _(optional)_            |
 
 ### Terraform Variables
 

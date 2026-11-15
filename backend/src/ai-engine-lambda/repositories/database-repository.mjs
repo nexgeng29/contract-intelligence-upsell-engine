@@ -1,6 +1,12 @@
 import pg from "pg";
 
 const { Pool } = pg;
+const customerIdExpression = `CASE
+  WHEN split_part(ltrim(d.object_key, '/'), '/', 1) = 'customers'
+    AND cardinality(string_to_array(ltrim(d.object_key, '/'), '/')) >= 3
+  THEN split_part(ltrim(d.object_key, '/'), '/', 2)
+  ELSE split_part(ltrim(d.object_key, '/'), '/', 1)
+END`;
 
 export class DatabaseRepository {
   constructor() {
@@ -34,16 +40,17 @@ export class DatabaseRepository {
         dc.content,
         dc.page_number,
         dc.chunk_index,
-        dc.contract_id,
+        dd.contract_id,
         d.file_name,
         d.object_key,
         (1 - (dc.embedding <=> $${paramIndex}::vector)) as similarity
        FROM document_chunks dc
        JOIN documents d ON dc.document_id = d.id
-       WHERE dc.customer_id = $1`;
+      LEFT JOIN document_details dd ON dd.document_id = d.id
+      WHERE ${customerIdExpression} = $1`;
 
     if (contractId) {
-      query += ` AND dc.contract_id = $${paramIndex + 1}`;
+      query += ` AND dd.contract_id = $${paramIndex + 1}`;
       params.push(vector);
       params.push(contractId);
       paramIndex += 2;
@@ -81,17 +88,18 @@ export class DatabaseRepository {
         dc.content,
         dc.page_number,
         dc.chunk_index,
-        dc.contract_id,
+        dd.contract_id,
         d.file_name,
         d.object_key
        FROM document_chunks dc
        JOIN documents d ON dc.document_id = d.id
-       WHERE dc.customer_id = $1`;
+      LEFT JOIN document_details dd ON dd.document_id = d.id
+      WHERE ${customerIdExpression} = $1`;
 
     const params = [customerId];
 
     if (contractId) {
-      query += ` AND dc.contract_id = $2`;
+      query += ` AND dd.contract_id = $2`;
       params.push(contractId);
       params.push(`%${keyword}%`);
       params.push(limit);
@@ -129,18 +137,19 @@ export class DatabaseRepository {
         dc.content,
         dc.page_number,
         dc.chunk_index,
-        dc.contract_id,
+        dd.contract_id,
         d.file_name,
         d.object_key,
         (1 - (dc.embedding <=> $${paramIndex}::vector)) as similarity
        FROM document_chunks dc
        JOIN documents d ON dc.document_id = d.id
+      LEFT JOIN document_details dd ON dd.document_id = d.id
        WHERE 1=1`;
 
     paramIndex += 1;
 
     if (customerId) {
-      query += ` AND dc.customer_id = $${paramIndex}`;
+      query += ` AND ${customerIdExpression} = $${paramIndex}`;
       params.push(customerId);
       paramIndex += 1;
     }

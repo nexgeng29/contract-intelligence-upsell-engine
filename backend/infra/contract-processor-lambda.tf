@@ -21,6 +21,7 @@ resource "aws_lambda_function" "processor" {
       S3_ENDPOINT_URL = var.use_localstack ? "http://localhost.localstack.cloud:4566" : ""
       EMBEDDING_MODEL = var.embedding_model
       OLLAMA_URL = var.ollama_url
+      LLM_MODEL = var.llm_model
       DATABASE_URL = local.database_url
     }
   }

@@ -18,29 +18,19 @@ export class DatabaseRepository {
     });
   }
 
-  async upsertDocument(
-    customerId,
-    contractId,
-    bucket,
-    key,
-    versionId,
-    etag,
-    fileName,
-  ) {
-    console.log("Upserting document", { customerId, contractId, fileName });
+  async upsertDocument(bucket, key, versionId, etag, fileName) {
+    console.log("Upserting document", { fileName });
     console.log("Connection string used for upsert", process.env.DATABASE_URL);
     const result = await this.pool.query(
-      `INSERT INTO documents (customer_id, contract_id, bucket, object_key, version_id, etag, file_name, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, 'PROCESSING')
+      `INSERT INTO documents (bucket, object_key, version_id, etag, file_name, status)
+       VALUES ($1, $2, $3, $4, $5, 'PROCESSING')
        ON CONFLICT (bucket, object_key, version_id)
        DO UPDATE SET 
-         customer_id = EXCLUDED.customer_id,
-         contract_id = EXCLUDED.contract_id,
          etag = EXCLUDED.etag,
          file_name = EXCLUDED.file_name,
          status = 'PROCESSING'
        RETURNING id`,
-      [customerId, contractId, bucket, key, versionId, etag, fileName],
+      [bucket, key, versionId, etag, fileName],
     );
 
     const documentId = result.rows[0].id;
@@ -49,7 +39,7 @@ export class DatabaseRepository {
     return documentId;
   }
 
-  async saveChunks(documentId, customerId, contractId, chunks, embeddings) {
+  async saveChunks(documentId, chunks, embeddings, language, structuredData) {
     console.log("Saving chunks to database", {
       documentId,
       chunks: chunks.length,
@@ -80,12 +70,10 @@ export class DatabaseRepository {
         const vector = `[${embedding.join(",")}]`;
 
         await client.query(
-          `INSERT INTO document_chunks (document_id, customer_id, contract_id, page_number, chunk_index, content, embedding)
-           VALUES ($1, $2, $3, $4, $5, $6, $7::vector)`,
+          `INSERT INTO document_chunks (document_id, page_number, chunk_index, content, embedding)
+           VALUES ($1, $2, $3, $4, $5::vector)`,
           [
             documentId,
-            customerId,
-            contractId,
             chunk.pageNumber,
             chunk.chunkIndex,
             chunk.content,
@@ -94,7 +82,38 @@ export class DatabaseRepository {
         );
       }
 
-      // Mark document as indexed
+      await client.query(
+        `INSERT INTO document_details (
+           document_id, contract_id, language, contract_name, customer_name,
+           start_date, expiry_date, renewal_date, auto_renewal, notice_period_days,
+           annual_contract_value
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         ON CONFLICT (document_id) DO UPDATE SET
+           contract_id = EXCLUDED.contract_id,
+           language = EXCLUDED.language,
+           contract_name = EXCLUDED.contract_name,
+           customer_name = EXCLUDED.customer_name,
+           start_date = EXCLUDED.start_date,
+           expiry_date = EXCLUDED.expiry_date,
+           renewal_date = EXCLUDED.renewal_date,
+           auto_renewal = EXCLUDED.auto_renewal,
+           notice_period_days = EXCLUDED.notice_period_days,
+           annual_contract_value = EXCLUDED.annual_contract_value`,
+        [
+          documentId,
+          structuredData.contractId ?? null,
+          language,
+          structuredData.contractName ?? null,
+          structuredData.customerName ?? null,
+          structuredData.startDate ?? null,
+          structuredData.expiryDate ?? null,
+          structuredData.renewalDate ?? null,
+          structuredData.autoRenewal ?? null,
+          structuredData.noticePeriodDays ?? null,
+          structuredData.annualContractValue ?? null,
+        ],
+      );
+
       await client.query(
         "UPDATE documents SET status = $1, indexed_at = NOW() WHERE id = $2",
         ["INDEXED", documentId],
